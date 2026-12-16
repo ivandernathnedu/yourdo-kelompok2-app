@@ -29,34 +29,41 @@ class ProfileHeader extends StatelessWidget {
         if (onEditProfile == null)
           avatar
         else
-          GestureDetector(
-            onTap: onEditProfile,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                avatar,
-                Positioned(
-                  top: 0,
-                  right: 0,
-                  child: Container(
-                    width: 26,
-                    height: 26,
-                    decoration: BoxDecoration(
-                      color: AppColors.questButton,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: AppColors.background,
-                        width: 2,
+          Semantics(
+            button: true,
+            label: 'Edit profil',
+            child: Tooltip(
+              message: 'Edit profil',
+              child: GestureDetector(
+                onTap: onEditProfile,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    avatar,
+                    Positioned(
+                      top: 0,
+                      right: 0,
+                      child: Container(
+                        width: 26,
+                        height: 26,
+                        decoration: BoxDecoration(
+                          color: AppColors.questButton,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AppColors.background,
+                            width: 2,
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.edit_rounded,
+                          size: 14,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
-                    child: const Icon(
-                      Icons.edit_rounded,
-                      size: 14,
-                      color: Colors.white,
-                    ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         const SizedBox(width: 16),

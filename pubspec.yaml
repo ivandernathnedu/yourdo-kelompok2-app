@@ -38,6 +38,7 @@ dependencies:
   cloud_firestore: ^7.1.0
   image_picker: ^1.2.4
   firebase_storage: ^14.0.1
+  video_player: ^2.9.2
 
 dev_dependencies:
   flutter_test:
@@ -63,6 +64,7 @@ flutter:
 
   assets:
     - Assets/Images/
+    - Assets/Images/pandoer/
 
   fonts:
     - family: ClashGrotesk

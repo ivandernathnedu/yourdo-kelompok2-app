@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_dimens.dart';
 
-class PostSkeletonList extends StatelessWidget {
+class PostSkeletonList extends StatefulWidget {
   const PostSkeletonList({
     super.key,
     this.itemCount = 2,
@@ -12,28 +12,69 @@ class PostSkeletonList extends StatelessWidget {
   final int itemCount;
 
   @override
+  State<PostSkeletonList> createState() => _PostSkeletonListState();
+}
+
+class _PostSkeletonListState extends State<PostSkeletonList>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0.45, end: 0.9),
-      duration: const Duration(milliseconds: 400),
-      curve: Curves.easeInOut,
-      builder: (context, opacity, child) {
-        return Opacity(
-          opacity: opacity,
-          child: child,
-        );
-      },
-      child: Column(
-        children: [
-          for (var i = 0; i < itemCount; i++) ...[
-            const _PostSkeletonCard(),
-            if (i != itemCount - 1) ...[
-              const SizedBox(height: 16),
-              const Divider(height: 1, thickness: 1, color: AppColors.divider),
-              const SizedBox(height: 16),
+    return Semantics(
+      label: 'Memuat daftar postingan',
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, child) {
+          final slide = (_controller.value * 2) - 1;
+          return ShaderMask(
+            blendMode: BlendMode.srcATop,
+            shaderCallback: (bounds) {
+              return LinearGradient(
+                begin: Alignment(slide - 0.8, -0.2),
+                end: Alignment(slide + 0.8, 0.2),
+                colors: const [
+                  Color(0x00FFFFFF),
+                  Color(0x22FFFFFF),
+                  Color(0x00FFFFFF),
+                ],
+                stops: const [0.1, 0.5, 0.9],
+              ).createShader(bounds);
+            },
+            child: child,
+          );
+        },
+        child: Column(
+          children: [
+            for (var i = 0; i < widget.itemCount; i++) ...[
+              const _PostSkeletonCard(),
+              if (i != widget.itemCount - 1) ...[
+                const SizedBox(height: 16),
+                const Divider(
+                  height: 1,
+                  thickness: 1,
+                  color: AppColors.divider,
+                ),
+                const SizedBox(height: 16),
+              ],
             ],
           ],
-        ],
+        ),
       ),
     );
   }

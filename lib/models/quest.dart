@@ -9,6 +9,7 @@ class Quest {
     required this.achievementLabel,
     required this.description,
     required this.glyph,
+    this.subcategory = '',
     this.isCompleted = false,
   });
 
@@ -18,6 +19,7 @@ class Quest {
   final String achievementLabel;
   final String description;
   final QuestGlyph glyph;
+  final String subcategory;
   final bool isCompleted;
 
   factory Quest.fromFirestore(DocumentSnapshot doc) {
@@ -35,6 +37,7 @@ class Quest {
       achievementLabel: data['achievementLabel'] as String? ?? 'Quest',
       description: data['description'] as String? ?? '',
       glyph: glyph,
+      subcategory: data['subcategory'] as String? ?? '',
       isCompleted: data['isCompleted'] as bool? ?? false,
     );
   }
@@ -46,6 +49,7 @@ class Quest {
       'achievementLabel': achievementLabel,
       'description': description,
       'glyph': glyph.name,
+      'subcategory': subcategory,
       'isCompleted': isCompleted,
       'createdAt': FieldValue.serverTimestamp(),
     };
@@ -58,6 +62,7 @@ class Quest {
     String? achievementLabel,
     String? description,
     QuestGlyph? glyph,
+    String? subcategory,
     bool? isCompleted,
   }) {
     return Quest(
@@ -67,6 +72,7 @@ class Quest {
       achievementLabel: achievementLabel ?? this.achievementLabel,
       description: description ?? this.description,
       glyph: glyph ?? this.glyph,
+      subcategory: subcategory ?? this.subcategory,
       isCompleted: isCompleted ?? this.isCompleted,
     );
   }

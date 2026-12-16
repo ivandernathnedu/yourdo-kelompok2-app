@@ -4,19 +4,18 @@ import '../models/profile_quest_entry.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_dimens.dart';
 import '../theme/app_text_styles.dart';
-import 'item_overflow_menu.dart';
 
 class QuestList extends StatelessWidget {
   const QuestList({
     super.key,
     required this.quests,
-    required this.onRemove,
-    this.onDetails,
+    this.onTap,
+    this.onRemove,
   });
 
   final List<ProfileQuestEntry> quests;
-  final ValueChanged<ProfileQuestEntry> onRemove;
-  final ValueChanged<ProfileQuestEntry>? onDetails;
+  final ValueChanged<ProfileQuestEntry>? onTap;
+  final ValueChanged<ProfileQuestEntry>? onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -33,8 +32,7 @@ class QuestList extends StatelessWidget {
           if (i > 0) const SizedBox(height: AppDimens.profileListGap),
           QuestListItem(
             quest: quests[i],
-            onRemove: () => onRemove(quests[i]),
-            onDetails: onDetails == null ? null : () => onDetails!(quests[i]),
+            onTap: onTap == null ? null : () => onTap!(quests[i]),
           ),
         ],
       ],
@@ -46,58 +44,70 @@ class QuestListItem extends StatelessWidget {
   const QuestListItem({
     super.key,
     required this.quest,
-    required this.onRemove,
-    this.onDetails,
+    this.onTap,
   });
 
   final ProfileQuestEntry quest;
-  final VoidCallback onRemove;
-  final VoidCallback? onDetails;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Container(
-          width: AppDimens.profileListIconSize,
-          height: AppDimens.profileListIconSize,
-          decoration: BoxDecoration(
-            color: quest.iconBackgroundColor,
-            borderRadius: BorderRadius.circular(AppDimens.questIconRadius),
-          ),
-          alignment: Alignment.center,
-          child: Icon(
-            quest.icon,
-            size: 22,
-            color: AppColors.background,
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Text(
-                quest.title,
-                style: AppTextStyles.profileListTitle,
+              Container(
+                width: AppDimens.profileListIconSize,
+                height: AppDimens.profileListIconSize,
+                decoration: BoxDecoration(
+                  color: quest.iconBackgroundColor,
+                  borderRadius:
+                      BorderRadius.circular(AppDimens.questIconRadius),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  quest.icon,
+                  size: 22,
+                  color: AppColors.background,
+                ),
               ),
-              const SizedBox(height: 4),
-              Text(
-                quest.description,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTextStyles.profileListSubtitle,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      quest.title,
+                      style: AppTextStyles.profileListTitle,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      quest.description,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.profileListSubtitle,
+                    ),
+                  ],
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.only(left: 8, right: 4),
+                child: Icon(
+                  Icons.more_horiz_rounded,
+                  color: AppColors.textSecondary,
+                  size: 22,
+                ),
               ),
             ],
           ),
         ),
-        ItemOverflowMenu(
-          itemLabel: quest.title,
-          onDetails: onDetails ?? () {},
-          onRemove: onRemove,
-        ),
-      ],
+      ),
     );
   }
 }

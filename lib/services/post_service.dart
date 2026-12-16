@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -14,6 +15,128 @@ class PostService {
     FirebaseStorage? storage,
   })  : _firestoreOverride = firestore,
         _storageOverride = storage;
+
+  static final ValueNotifier<int> revisionNotifier = ValueNotifier<int>(0);
+  static final List<ProfilePost> _localPosts = [];
+  static bool _localInitialized = false;
+
+  static void _ensureLocalInitialized() {
+    if (_localInitialized) return;
+    _localInitialized = true;
+    try {
+      final file = _resolveLocalPostsFile();
+      if (file == null || !file.existsSync()) return;
+      final raw = file.readAsStringSync();
+      if (raw.trim().isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      _localPosts.clear();
+      for (final item in decoded) {
+        if (item is Map) {
+          final m = Map<String, dynamic>.from(item);
+          final label = m['categoryLabel'] as String? ?? 'Explorer';
+          _localPosts.add(
+            ProfilePost(
+              id: m['id'] as String? ?? '',
+              userId: m['userId'] as String? ?? '',
+              displayName: m['displayName'] as String? ?? 'User',
+              username: m['username'] as String? ?? '@user',
+              photoUrl: m['photoUrl'] as String?,
+              categoryLabel: label,
+              categoryColor: Color(m['categoryColor'] as int? ?? 0xFF1F5EFF),
+              categoryIcon: _getCategoryIcon(label),
+              activityTitle: m['activityTitle'] as String? ?? '',
+              date: m['date'] as String? ?? '',
+              caption: m['caption'] as String? ?? '',
+              mediaUrls: List<String>.from(m['mediaUrls'] ?? const []),
+              stats: const [
+                PostStat(value: 0, icon: Icons.favorite_border_rounded),
+                PostStat(value: 0, icon: Icons.chat_bubble_outline_rounded),
+                PostStat(value: 0, icon: Icons.share_outlined),
+              ],
+            ),
+          );
+        }
+      }
+    } catch (_) {
+      // Abaikan jika penyimpanan lokal belum tersedia
+    }
+  }
+
+  static File? _resolveLocalPostsFile() {
+    try {
+      final sep = Platform.pathSeparator;
+      String? basePath;
+      if (Platform.isWindows) {
+        basePath = Platform.environment['LOCALAPPDATA'] ??
+            Platform.environment['APPDATA'] ??
+            Platform.environment['USERPROFILE'];
+      } else if (Platform.isIOS || Platform.isMacOS) {
+        final home = Platform.environment['HOME'];
+        if (home != null && home.isNotEmpty) {
+          basePath = '$home${sep}Documents';
+        }
+      } else if (Platform.isLinux) {
+        basePath = Platform.environment['XDG_DATA_HOME'];
+        if (basePath == null || basePath.isEmpty) {
+          final home = Platform.environment['HOME'];
+          if (home != null && home.isNotEmpty) {
+            basePath = '$home$sep.local${sep}share';
+          }
+        }
+      } else {
+        basePath = Platform.environment['HOME'];
+      }
+      final root = (basePath != null && basePath.isNotEmpty)
+          ? basePath
+          : Directory.current.path;
+      final appDir = Directory('$root${sep}yourdo_data');
+      if (!appDir.existsSync()) {
+        appDir.createSync(recursive: true);
+      }
+      return File('${appDir.path}${sep}yourdo_posts.json');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> _saveLocalPosts() async {
+    try {
+      final file = _resolveLocalPostsFile();
+      if (file == null) return;
+      final payload = _localPosts
+          .map(
+            (p) => {
+              'id': p.id,
+              'userId': p.userId,
+              'displayName': p.displayName,
+              'username': p.username,
+              'photoUrl': p.photoUrl,
+              'categoryLabel': p.categoryLabel,
+              'categoryColor': p.categoryColor.toARGB32(),
+              'activityTitle': p.activityTitle,
+              'date': p.date,
+              'caption': p.caption,
+              'mediaUrls': p.mediaUrls,
+            },
+          )
+          .toList();
+      file.writeAsStringSync(jsonEncode(payload));
+    } catch (_) {
+      // Abaikan jika gagal menulis ke disk
+    }
+  }
+
+  static List<ProfilePost> localPostsForUser(String userId) {
+    _ensureLocalInitialized();
+    if (userId.isEmpty) return const [];
+    return _localPosts.where((p) => p.userId == userId).toList();
+  }
+
+  static List<ProfilePost> allLocalPosts() {
+    _ensureLocalInitialized();
+    return List.unmodifiable(_localPosts);
+  }
 
   final FirebaseFirestore? _firestoreOverride;
   final FirebaseStorage? _storageOverride;
@@ -65,21 +188,31 @@ class PostService {
 
     for (int i = 0; i < imageFiles.length; i++) {
       final file = imageFiles[i];
+      final lowerPath = file.path.toLowerCase();
+      final isVideo = lowerPath.endsWith('.mp4') ||
+          lowerPath.endsWith('.mov') ||
+          lowerPath.endsWith('.webm') ||
+          lowerPath.endsWith('.m4v');
+      final ext = isVideo ? 'mp4' : 'jpg';
       final fileName =
-          'posts/${DateTime.now().millisecondsSinceEpoch}_$i.jpg';
+          'posts/${DateTime.now().millisecondsSinceEpoch}_$i.$ext';
       final ref = _storage.ref().child(fileName);
       try {
         final snapshot = await ref.putFile(file);
         final url = await snapshot.ref.getDownloadURL();
         imageUrls.add(url);
       } catch (_) {
-        final bytes = await file.readAsBytes();
-        final dataUri = 'data:image/jpeg;base64,${base64Encode(bytes)}';
-        if (totalBase64Bytes + dataUri.length <= maxBase64Bytes) {
-          imageUrls.add(dataUri);
-          totalBase64Bytes += dataUri.length;
-        } else {
+        if (isVideo) {
           imageUrls.add(file.path);
+        } else {
+          final bytes = await file.readAsBytes();
+          final dataUri = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+          if (totalBase64Bytes + dataUri.length <= maxBase64Bytes) {
+            imageUrls.add(dataUri);
+            totalBase64Bytes += dataUri.length;
+          } else {
+            imageUrls.add(file.path);
+          }
         }
       }
     }
@@ -94,87 +227,233 @@ class PostService {
       throw StateError('User harus login sebelum membuat post.');
     }
 
-    final docRef = await _postsRef.add({
-      'userId': userId,
-      'displayName': currentProfile.displayName,
-      'username': currentProfile.username,
-      'photoUrl': currentProfile.photoUrl,
-      'categoryLabel': categoryLabel,
-      'categoryColor': categoryColor.toARGB32(),
-      'categoryIconCodePoint': categoryIcon.codePoint,
-      'activityTitle': title,
-      'caption': description,
-      'mediaUrls': imageUrls,
-      'likes': 0,
-      'comments': 0,
-      'shares': 0,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    return docRef.id;
+    final now = DateTime.now();
+    final formattedDate =
+        '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}';
+
+    String createdId = 'local_post_${now.microsecondsSinceEpoch}';
+    try {
+      final docRef = await _postsRef.add({
+        'userId': userId,
+        'displayName': currentProfile.displayName,
+        'username': currentProfile.username,
+        'photoUrl': currentProfile.photoUrl,
+        'categoryLabel': categoryLabel,
+        'categoryColor': categoryColor.toARGB32(),
+        'categoryIconCodePoint': categoryIcon.codePoint,
+        'activityTitle': title,
+        'caption': description,
+        'mediaUrls': imageUrls,
+        'likes': 0,
+        'comments': 0,
+        'shares': 0,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      createdId = docRef.id;
+    } catch (_) {
+      // Tetap simpan secara lokal jika Firestore offline / permission denied
+    }
+
+    _ensureLocalInitialized();
+    _localPosts.insert(
+      0,
+      ProfilePost(
+        id: createdId,
+        userId: userId,
+        displayName: currentProfile.displayName,
+        username: currentProfile.username,
+        photoUrl: currentProfile.photoUrl,
+        categoryLabel: categoryLabel,
+        categoryColor: categoryColor,
+        categoryIcon: categoryIcon,
+        activityTitle: title,
+        date: formattedDate,
+        caption: description,
+        mediaUrls: imageUrls,
+        stats: const [
+          PostStat(value: 0, icon: Icons.favorite_border_rounded),
+          PostStat(value: 0, icon: Icons.chat_bubble_outline_rounded),
+          PostStat(value: 0, icon: Icons.share_outlined),
+        ],
+      ),
+    );
+    await _saveLocalPosts();
+    revisionNotifier.value++;
+    return createdId;
   }
 
-  // ==========================================
-  // 2. READ: Stream daftar post realtime
-  // ==========================================
-  Stream<List<ProfilePost>> streamPosts() {
+  ProfilePost _postFromDoc(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
+    final data = doc.data();
+    final label = data['categoryLabel'] as String? ?? 'Explorer';
+    final rawUserId = data['userId'] as String? ?? '';
+    final rawDisplayName = (data['displayName'] as String? ?? '').trim();
+    final rawUsername = (data['username'] as String? ?? '').trim();
+
+    return ProfilePost(
+      id: doc.id,
+      userId: rawUserId,
+      displayName: rawDisplayName.isNotEmpty ? rawDisplayName : 'User',
+      username: rawUsername.isNotEmpty ? rawUsername : '@user',
+      photoUrl: data['photoUrl'] as String?,
+      categoryLabel: label,
+      categoryColor: Color(data['categoryColor'] as int? ?? 0xFF1F5EFF),
+      categoryIcon: _getCategoryIcon(label),
+      activityTitle: data['activityTitle'] as String? ?? '',
+      date: _formatDate(data['createdAt'] as Timestamp?),
+      caption: data['caption'] as String? ?? '',
+      mediaUrls: List<String>.from(data['mediaUrls'] ?? []),
+      stats: [
+        PostStat(
+          value: data['likes'] as int? ?? 0,
+          icon: Icons.favorite_border_rounded,
+        ),
+        PostStat(
+          value: data['comments'] as int? ?? 0,
+          icon: Icons.chat_bubble_outline_rounded,
+        ),
+        PostStat(
+          value: data['shares'] as int? ?? 0,
+          icon: Icons.share_outlined,
+        ),
+      ],
+    );
+  }
+
+  /// Stream SEMUA postingan dari seluruh pengguna (untuk Home feed multi-user)
+  Stream<List<ProfilePost>> streamAllPosts() {
+    _ensureLocalInitialized();
+    try {
+      return _postsRef
+          .orderBy('createdAt', descending: true)
+          .snapshots()
+          .map((snapshot) => _mergeWithLocal(
+                snapshot.docs.map(_postFromDoc).toList(),
+                _localPosts,
+              ))
+          .transform(
+            StreamTransformer<List<ProfilePost>, List<ProfilePost>>.fromHandlers(
+              handleError: (_, _, sink) => sink.add(allLocalPosts()),
+            ),
+          );
+    } catch (_) {
+      return Stream.value(allLocalPosts());
+    }
+  }
+
+  /// Stream postingan milik userId tertentu (untuk melihat profil pengguna lain)
+  Stream<List<ProfilePost>> streamPostsByUser(String userId) {
+    _ensureLocalInitialized();
+    if (userId.isEmpty) return Stream.value(const []);
     try {
       return _postsRef
           .orderBy('createdAt', descending: true)
           .snapshots()
           .map((snapshot) {
-        final currentUser = AuthService().currentUser;
-        final currentProfile = AuthService.profileNotifier.value;
-        final currentUserId = (currentUser != null && currentUser.id.isNotEmpty)
-            ? currentUser.id
-            : currentProfile.id;
-
-        if (currentUserId.isEmpty) {
-          return const <ProfilePost>[];
-        }
-
-        return snapshot.docs.where((doc) {
-          final rawUserId = doc.data()['userId'] as String? ?? '';
-          return rawUserId == currentUserId;
-        }).map((doc) {
-          final data = doc.data();
-          final label = data['categoryLabel'] as String? ?? 'Explorer';
-          final rawUserId = data['userId'] as String? ?? '';
-
-          return ProfilePost(
-            id: doc.id,
-            userId: rawUserId,
-            displayName: AuthService.customDisplayName != null
-                ? currentProfile.displayName
-                : (data['displayName'] as String? ??
-                    currentProfile.displayName),
-            username: currentProfile.username,
-            photoUrl: currentProfile.photoUrl ?? data['photoUrl'] as String?,
-            categoryLabel: label,
-            categoryColor: Color(data['categoryColor'] as int? ?? 0xFF1F5EFF),
-            categoryIcon: _getCategoryIcon(label),
-            activityTitle: data['activityTitle'] as String? ?? '',
-            date: _formatDate(data['createdAt'] as Timestamp?),
-            caption: data['caption'] as String? ?? '',
-            mediaUrls: List<String>.from(data['mediaUrls'] ?? []),
-            stats: [
-              PostStat(
-                value: data['likes'] as int? ?? 0,
-                icon: Icons.favorite_border_rounded,
-              ),
-              PostStat(
-                value: data['comments'] as int? ?? 0,
-                icon: Icons.chat_bubble_outline_rounded,
-              ),
-              PostStat(
-                value: data['shares'] as int? ?? 0,
-                icon: Icons.share_outlined,
-              ),
-            ],
+            final cloud = snapshot.docs
+                .where(
+                  (doc) => (doc.data()['userId'] as String? ?? '') == userId,
+                )
+                .map(_postFromDoc)
+                .toList();
+            return _mergeWithLocal(cloud, localPostsForUser(userId));
+          })
+          .transform(
+            StreamTransformer<List<ProfilePost>, List<ProfilePost>>.fromHandlers(
+              handleError: (_, _, sink) => sink.add(localPostsForUser(userId)),
+            ),
           );
-        }).toList();
-      });
     } catch (_) {
-      return Stream.value(const []);
+      return Stream.value(localPostsForUser(userId));
+    }
+  }
+
+  List<ProfilePost> _mergeWithLocal(
+    List<ProfilePost> cloud,
+    List<ProfilePost> local,
+  ) {
+    final seen = <String>{for (final p in cloud) p.id};
+    return [
+      ...cloud,
+      for (final p in local)
+        if (!seen.contains(p.id)) p,
+    ];
+  }
+
+  // ==========================================
+  // 2. READ: Stream daftar post realtime milik akun aktif
+  // ==========================================
+  Stream<List<ProfilePost>> streamPosts() {
+    _ensureLocalInitialized();
+    final currentUser = AuthService().currentUser;
+    final currentProfile = AuthService.profileNotifier.value;
+    final fallbackUserId = (currentUser != null && currentUser.id.isNotEmpty)
+        ? currentUser.id
+        : currentProfile.id;
+
+    try {
+      return _postsRef
+          .orderBy('createdAt', descending: true)
+          .snapshots()
+          .map((snapshot) {
+            final user = AuthService().currentUser;
+            final profile = AuthService.profileNotifier.value;
+            final currentUserId =
+                (user != null && user.id.isNotEmpty) ? user.id : profile.id;
+
+            if (currentUserId.isEmpty) {
+              return const <ProfilePost>[];
+            }
+
+            final cloud = snapshot.docs.where((doc) {
+              final rawUserId = doc.data()['userId'] as String? ?? '';
+              return rawUserId == currentUserId;
+            }).map((doc) {
+              final data = doc.data();
+              final label = data['categoryLabel'] as String? ?? 'Explorer';
+              final rawUserId = data['userId'] as String? ?? '';
+
+              return ProfilePost(
+                id: doc.id,
+                userId: rawUserId,
+                displayName: AuthService.customDisplayName != null
+                    ? profile.displayName
+                    : (data['displayName'] as String? ?? profile.displayName),
+                username: profile.username,
+                photoUrl: profile.photoUrl ?? data['photoUrl'] as String?,
+                categoryLabel: label,
+                categoryColor:
+                    Color(data['categoryColor'] as int? ?? 0xFF1F5EFF),
+                categoryIcon: _getCategoryIcon(label),
+                activityTitle: data['activityTitle'] as String? ?? '',
+                date: _formatDate(data['createdAt'] as Timestamp?),
+                caption: data['caption'] as String? ?? '',
+                mediaUrls: List<String>.from(data['mediaUrls'] ?? []),
+                stats: [
+                  PostStat(
+                    value: data['likes'] as int? ?? 0,
+                    icon: Icons.favorite_border_rounded,
+                  ),
+                  PostStat(
+                    value: data['comments'] as int? ?? 0,
+                    icon: Icons.chat_bubble_outline_rounded,
+                  ),
+                  PostStat(
+                    value: data['shares'] as int? ?? 0,
+                    icon: Icons.share_outlined,
+                  ),
+                ],
+              );
+            }).toList();
+            return _mergeWithLocal(cloud, localPostsForUser(currentUserId));
+          })
+          .transform(
+            StreamTransformer<List<ProfilePost>, List<ProfilePost>>.fromHandlers(
+              handleError: (_, _, sink) =>
+                  sink.add(localPostsForUser(fallbackUserId)),
+            ),
+          );
+    } catch (_) {
+      return Stream.value(localPostsForUser(fallbackUserId));
     }
   }
 

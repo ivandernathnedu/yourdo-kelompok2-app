@@ -32,6 +32,15 @@ class QuestRepository {
     return quests.where((quest) => quest.categoryId == categoryId).toList();
   }
 
+  Map<String, List<Quest>> questsGroupedBySubcategory(String categoryId) {
+    final grouped = <String, List<Quest>>{};
+    for (final quest in questsByCategory(categoryId)) {
+      final key = quest.subcategory.isNotEmpty ? quest.subcategory : 'General';
+      grouped.putIfAbsent(key, () => []).add(quest);
+    }
+    return grouped;
+  }
+
   List<Quest> questsForGroup(QuestGroup group) {
     return group.questIds
         .map(questById)

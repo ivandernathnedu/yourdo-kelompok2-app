@@ -3,12 +3,18 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../data/mock_home_data.dart';
+import '../data/seed_pandoer_data.dart';
 import '../models/profile_post.dart';
 import '../models/user_profile.dart';
+import '../services/auth_service.dart';
+import '../services/post_interaction_service.dart';
+import '../services/post_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_dimens.dart';
+import '../theme/app_text_styles.dart';
 import '../widgets/post_card.dart';
 import '../widgets/post_skeleton.dart';
+import 'search_users_page.dart';
 import 'user_profile_page.dart';
 
 class HomePage extends StatefulWidget {
@@ -77,6 +83,7 @@ class _HomePageState extends State<HomePage> {
   ];
 
   final ScrollController _scrollController = ScrollController();
+  final PostService _postService = PostService();
   final List<ProfilePost> _posts = [];
 
   Timer? _loadingTimer;
@@ -177,16 +184,48 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
-  void _openProfile(BuildContext context, ProfilePost post) {
-    final userPosts = _posts.where((p) => p.userId == post.userId).toList();
+  void _openProfile(
+    BuildContext context,
+    ProfilePost post,
+    List<ProfilePost> allVisiblePosts,
+  ) {
+    final userPosts =
+        allVisiblePosts.where((p) => p.userId == post.userId).toList();
+    final isMockUser = MockHomeData.users.any((u) => u.id == post.userId);
+    final isPandoer = post.userId == SeedPandoerData.userId;
+    final initialProfile = isPandoer
+        ? AuthService.userToProfile(SeedPandoerData.localUser)
+        : isMockUser
+            ? MockHomeData.userById(post.userId)
+            : UserProfile(
+                id: post.userId,
+                displayName: post.displayName,
+                username: post.username,
+                bio: '',
+                followers: 0,
+                following: 0,
+                questsTaken: 0,
+                photoUrl: post.photoUrl,
+              );
+
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => UserProfilePage(
-          profile: MockHomeData.userById(post.userId),
-          posts: userPosts.isNotEmpty
-              ? userPosts
-              : MockHomeData.postsForUser(post.userId),
+          profile: initialProfile,
+          posts: isPandoer
+              ? SeedPandoerData.posts
+              : (userPosts.isNotEmpty
+                  ? userPosts
+                  : MockHomeData.postsForUser(post.userId)),
         ),
+      ),
+    );
+  }
+
+  void _openUserSearch(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const SearchUsersPage(),
       ),
     );
   }
@@ -199,6 +238,18 @@ class _HomePageState extends State<HomePage> {
       ..removeListener(_onScroll)
       ..dispose();
     super.dispose();
+  }
+
+  Future<void> _onRefresh() async {
+    _startSkeletonTimer();
+    PostInteractionService.syncAllFromFirestore();
+    await Future<void>.delayed(HomePage.skeletonDuration);
+    if (!mounted) return;
+    setState(() {
+      _posts
+        ..clear()
+        ..addAll(_generateDummyPosts(0, HomePage.initialBatchSize));
+    });
   }
 
   @override
@@ -214,43 +265,108 @@ class _HomePageState extends State<HomePage> {
       backgroundColor: AppColors.background,
       body: SafeArea(
         bottom: false,
-        child: _isLoading
-            ? const SingleChildScrollView(
-                padding: contentPadding,
-                child: PostSkeletonList(),
-              )
-            : ListView.builder(
-                controller: _scrollController,
-                padding: contentPadding,
-                itemCount: _posts.length + (_isLoadingMore ? 1 : 0),
-                itemBuilder: (context, index) {
-                  if (index >= _posts.length) {
-                    return const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 20),
-                      child: Center(
-                        child: SizedBox(
-                          width: 26,
-                          height: 26,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.5,
-                            color: AppColors.questButton,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppDimens.pagePadding,
+                    12,
+                    AppDimens.pagePadding,
+                    4,
+                  ),
+                  child: Row(
+                    children: [
+                      Text(
+                        'YourDo',
+                        style: AppTextStyles.sectionTitle.copyWith(
+                          fontSize: 20,
+                        ),
+                      ),
+                      const Spacer(),
+                      Semantics(
+                        button: true,
+                        label: 'Cari pengguna',
+                        child: IconButton(
+                          key: const Key('home_search_users_button'),
+                          tooltip: 'Cari pengguna',
+                          onPressed: () => _openUserSearch(context),
+                          icon: const Icon(
+                            Icons.search_rounded,
+                            color: AppColors.textPrimary,
+                            size: 26,
                           ),
                         ),
                       ),
-                    );
-                  }
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: _isLoading
+                      ? const SingleChildScrollView(
+                          padding: contentPadding,
+                          child: PostSkeletonList(),
+                        )
+                      : StreamBuilder<List<ProfilePost>>(
+                          stream: _postService.streamAllPosts(),
+                          builder: (context, snapshot) {
+                            final livePosts = snapshot.data ?? const [];
+                            final allPosts = [
+                              ...livePosts,
+                              ...SeedPandoerData.posts,
+                              ..._posts,
+                            ];
 
-                  final post = _posts[index];
-                  final isLastItem =
-                      index == _posts.length - 1 && !_isLoadingMore;
+                            return RefreshIndicator(
+                              onRefresh: _onRefresh,
+                              color: AppColors.randomizeGlow,
+                              backgroundColor: AppColors.section,
+                              child: ListView.builder(
+                                controller: _scrollController,
+                                padding: contentPadding,
+                                itemCount:
+                                    allPosts.length + (_isLoadingMore ? 1 : 0),
+                                itemBuilder: (context, index) {
+                                  if (index >= allPosts.length) {
+                                    return const Padding(
+                                      padding:
+                                          EdgeInsets.symmetric(vertical: 20),
+                                      child: Center(
+                                        child: SizedBox(
+                                          width: 26,
+                                          height: 26,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.5,
+                                            color: AppColors.questButton,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  }
 
-                  return PostCard(
-                    post: post,
-                    showDivider: !isLastItem,
-                    onProfileTap: () => _openProfile(context, post),
-                  );
-                },
-              ),
+                                  final post = allPosts[index];
+                                  final isLastItem =
+                                      index == allPosts.length - 1 &&
+                                          !_isLoadingMore;
+
+                                  return PostCard(
+                                    post: post,
+                                    showDivider: !isLastItem,
+                                    onProfileTap: () =>
+                                        _openProfile(context, post, allPosts),
+                                  );
+                                },
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

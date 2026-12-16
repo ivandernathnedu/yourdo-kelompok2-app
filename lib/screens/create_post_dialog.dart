@@ -10,11 +10,14 @@ import '../models/quest_category.dart';
 import '../models/user_profile.dart';
 import '../services/auth_service.dart';
 import '../services/post_service.dart';
+import '../services/quest_history_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text_styles.dart';
+import '../widgets/confirm_dialog.dart';
 import '../widgets/glyph_icon.dart';
 import '../widgets/profile_avatar.dart';
 import 'all_categories_page.dart';
+import 'media_viewer_page.dart';
 
 class CreatePostDialog extends StatefulWidget {
   const CreatePostDialog({
@@ -148,6 +151,17 @@ class _CreatePostDialogState extends State<CreatePostDialog> {
     }
   }
 
+  Future<void> _pickVideo() async {
+    final picked = await _imagePicker.pickVideo(
+      source: ImageSource.gallery,
+    );
+    if (picked != null) {
+      setState(() {
+        _selectedImages.add(File(picked.path));
+      });
+    }
+  }
+
   void _removeImage(int index) {
     setState(() {
       _selectedImages.removeAt(index);
@@ -180,6 +194,28 @@ class _CreatePostDialogState extends State<CreatePostDialog> {
         imageFiles: _selectedImages,
       );
 
+      final currentUser = AuthService().currentUser;
+      final currentProfile = AuthService.profileNotifier.value;
+      final userId = (currentUser != null && currentUser.id.isNotEmpty)
+          ? currentUser.id
+          : currentProfile.id;
+      if (userId.isNotEmpty) {
+        if (_selectedQuest != null) {
+          await QuestHistoryService.recordQuestTaken(
+            userId: userId,
+            quest: _selectedQuest!,
+          );
+        } else {
+          await QuestHistoryService.recordCustomQuestTaken(
+            userId: userId,
+            title: title,
+            categoryId: category.id,
+            badgeName: category.name.replaceAll('\n', ' '),
+          );
+        }
+        AuthService.refreshProfile();
+      }
+
       if (!mounted) return;
       Navigator.of(context).pop(true);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -207,6 +243,26 @@ class _CreatePostDialogState extends State<CreatePostDialog> {
     return categoryIcons[category.id] ?? Icons.explore_rounded;
   }
 
+  Future<void> _handleClose() async {
+    final hasUnsaved = _titleController.text.trim().isNotEmpty ||
+        _descController.text.trim().isNotEmpty ||
+        _selectedImages.isNotEmpty;
+    if (!hasUnsaved) {
+      Navigator.of(context).pop();
+      return;
+    }
+    final discard = await ConfirmDialog.show(
+      context,
+      title: 'Batalkan postingan?',
+      message: 'Perubahan yang belum disimpan akan hilang.',
+      confirmLabel: 'Buang',
+      isDestructive: true,
+    );
+    if (discard && mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final category = _selectedCategory ?? MockQuestData.categories.first;
@@ -224,8 +280,9 @@ class _CreatePostDialogState extends State<CreatePostDialog> {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: IconButton(
+                  tooltip: 'Tutup',
                   icon: const Icon(Icons.close_rounded, color: AppColors.textPrimary, size: 28),
-                  onPressed: () => Navigator.of(context).pop(),
+                  onPressed: _handleClose,
                 ),
               ),
             ),
@@ -391,16 +448,44 @@ class _CreatePostDialogState extends State<CreatePostDialog> {
                           itemCount: _selectedImages.length,
                           separatorBuilder: (_, index) => const SizedBox(width: 10),
                           itemBuilder: (context, index) {
+                            final file = _selectedImages[index];
+                            final isVideo = isVideoMediaSource(file.path);
                             return Stack(
                               children: [
                                 ClipRRect(
                                   borderRadius: BorderRadius.circular(12),
-                                  child: Image.file(
-                                    _selectedImages[index],
-                                    width: 110,
-                                    height: 110,
-                                    fit: BoxFit.cover,
-                                  ),
+                                  child: isVideo
+                                      ? Container(
+                                          width: 110,
+                                          height: 110,
+                                          color: AppColors.questButton,
+                                          child: const Column(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              Icon(
+                                                Icons.play_circle_fill_rounded,
+                                                color: Colors.white,
+                                                size: 34,
+                                              ),
+                                              SizedBox(height: 4),
+                                              Text(
+                                                'VIDEO',
+                                                style: TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        )
+                                      : Image.file(
+                                          file,
+                                          width: 110,
+                                          height: 110,
+                                          fit: BoxFit.cover,
+                                        ),
                                 ),
                                 Positioned(
                                   top: 4,
@@ -462,6 +547,15 @@ class _CreatePostDialogState extends State<CreatePostDialog> {
                     ),
                     tooltip: 'Ambil Foto dari Kamera',
                     onPressed: _isPosting ? null : _pickCamera,
+                  ),
+                  IconButton(
+                    icon: const Icon(
+                      Icons.videocam_outlined,
+                      color: AppColors.textSecondary,
+                      size: 28,
+                    ),
+                    tooltip: 'Pilih Video dari Galeri',
+                    onPressed: _isPosting ? null : _pickVideo,
                   ),
                   const Spacer(),
                   // Tombol "Post"

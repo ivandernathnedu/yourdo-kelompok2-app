@@ -5,6 +5,7 @@ import '../services/auth_service.dart';
 import '../services/quest_randomizer.dart';
 import '../theme/app_colors.dart';
 import '../widgets/app_bottom_nav.dart';
+import '../widgets/offline_banner.dart';
 import 'create_post_dialog.dart';
 import 'home_page.dart';
 import 'profile_page.dart';
@@ -55,19 +56,27 @@ class _MainShellState extends State<MainShell> {
     return Scaffold(
       backgroundColor: AppColors.background,
       extendBody: true,
-      body: IndexedStack(
-        index: _index,
+      body: Column(
         children: [
-          HomePage(loadTrigger: _homeLoadTrigger),
-          QuestPage(
-            repository: widget.repository,
-            randomizer: widget.randomizer,
-          ),
-          ProfilePage(
-            repository: widget.repository,
-            randomizer: widget.randomizer,
-            authService: widget.authService,
-            loadTrigger: _profileLoadTrigger,
+          const OfflineBanner(),
+          Expanded(
+            child: IndexedStack(
+              index: _index,
+              children: [
+                HomePage(loadTrigger: _homeLoadTrigger),
+                QuestPage(
+                  repository: widget.repository,
+                  randomizer: widget.randomizer,
+                ),
+                ProfilePage(
+                  repository: widget.repository,
+                  randomizer: widget.randomizer,
+                  authService: widget.authService,
+                  loadTrigger: _profileLoadTrigger,
+                  onExploreQuests: () => _onSelectTab(1),
+                ),
+              ],
+            ),
           ),
         ],
       ),

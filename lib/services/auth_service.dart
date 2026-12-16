@@ -3,11 +3,14 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
 import '../data/mock_profile_data.dart';
+import '../data/seed_pandoer_data.dart';
 import '../models/local_user.dart';
 import '../models/user_profile.dart';
+import 'quest_history_service.dart';
 
 class AuthResult {
   const AuthResult._({required this.success, this.message});
@@ -42,6 +45,8 @@ class AuthService {
           'ef92b778bafe771e89245b89ecbc08a44a4e166c06659911881f383d4473e94f',
       createdAtIso: '',
     ),
+    SeedPandoerData.email: SeedPandoerData.localUser,
+    'pandoer': SeedPandoerData.localUser,
   };
 
   static final Random _random = Random.secure();
@@ -123,9 +128,29 @@ class AuthService {
       bio: resolvedBio,
       followers: 0,
       following: 0,
-      questsTaken: 0,
+      questsTaken: QuestHistoryService.countForUser(current.id),
       photoUrl: resolvedPhotoUrl,
     );
+  }
+
+  static void refreshProfile() {
+    if (_currentUser != null) {
+      _syncProfileNotifier();
+    } else {
+      final current = profileNotifier.value;
+      if (current.id.isNotEmpty) {
+        profileNotifier.value = UserProfile(
+          id: current.id,
+          displayName: current.displayName,
+          username: current.username,
+          bio: current.bio,
+          followers: current.followers,
+          following: current.following,
+          questsTaken: QuestHistoryService.countForUser(current.id),
+          photoUrl: current.photoUrl,
+        );
+      }
+    }
   }
 
   static void _ensureInitialized() {
@@ -248,6 +273,148 @@ class AuthService {
     }
   }
 
+  static CollectionReference<Map<String, dynamic>>? _usersCollectionOrNull() {
+    try {
+      return FirebaseFirestore.instance.collection('users');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> _syncUserToFirestore(LocalUser user) async {
+    final col = _usersCollectionOrNull();
+    if (col == null) return;
+    try {
+      final profile = userToProfile(user);
+      await col.doc(user.id).set(
+        {
+          'id': user.id,
+          'username': user.username,
+          'normalizedKey': user.normalizedKey,
+          'handle': profile.username,
+          'passwordHash': user.passwordHash,
+          'createdAtIso': user.createdAtIso,
+          'displayName': profile.displayName,
+          'bio': profile.bio,
+          if (profile.photoUrl != null) 'photoUrl': profile.photoUrl,
+          'questsTaken': QuestHistoryService.countForUser(user.id),
+          'updatedAt': FieldValue.serverTimestamp(),
+        },
+        SetOptions(merge: true),
+      );
+    } catch (_) {
+      // Tetap aman saat offline atau Firebase belum siap
+    }
+  }
+
+  static UserProfile userToProfile(LocalUser user) {
+    final resolvedDisplayName =
+        (user.displayName != null && user.displayName!.trim().isNotEmpty)
+            ? user.displayName!.trim()
+            : user.username.split('@').first;
+    final resolvedUsername = user.username.trim().isNotEmpty
+        ? formatUsernameFromEmail(user.username)
+        : '';
+    return UserProfile(
+      id: user.id,
+      displayName: resolvedDisplayName,
+      username: resolvedUsername,
+      bio: user.bio?.trim() ?? '',
+      followers: 0,
+      following: 0,
+      questsTaken: QuestHistoryService.countForUser(user.id),
+      photoUrl: user.photoUrl,
+    );
+  }
+
+  static UserProfile _userProfileFromFirestoreMap(Map<String, dynamic> data) {
+    final id = data['id'] as String? ?? '';
+    final rawUsername = data['username'] as String? ?? '';
+    final handle = data['handle'] as String? ??
+        (rawUsername.isNotEmpty ? formatUsernameFromEmail(rawUsername) : '');
+    final displayName = (data['displayName'] as String?)?.trim();
+    final localCount = QuestHistoryService.countForUser(id);
+    final cloudCount = data['questsTaken'] as int? ?? 0;
+
+    return UserProfile(
+      id: id,
+      displayName: (displayName != null && displayName.isNotEmpty)
+          ? displayName
+          : rawUsername.split('@').first,
+      username: handle,
+      bio: (data['bio'] as String? ?? '').trim(),
+      followers: data['followers'] as int? ?? 0,
+      following: data['following'] as int? ?? 0,
+      questsTaken: localCount > cloudCount ? localCount : cloudCount,
+      photoUrl: data['photoUrl'] as String?,
+    );
+  }
+
+  static Future<UserProfile?> fetchUserProfileById(String userId) async {
+    _ensureInitialized();
+    if (userId.isEmpty) return null;
+
+    final col = _usersCollectionOrNull();
+    if (col != null) {
+      try {
+        final doc = await col.doc(userId).get();
+        if (doc.exists && doc.data() != null) {
+          return _userProfileFromFirestoreMap(doc.data()!);
+        }
+      } catch (_) {
+        // Fallback ke lokal
+      }
+    }
+
+    for (final user in _persistedUsers.values) {
+      if (user.id == userId) return userToProfile(user);
+    }
+    return null;
+  }
+
+  static Future<List<UserProfile>> searchUsers(String query) async {
+    _ensureInitialized();
+    final q = query.trim().toLowerCase();
+    final byId = <String, UserProfile>{};
+
+    // 1. Tambahkan semua akun lokal
+    for (final user in _persistedUsers.values) {
+      final profile = userToProfile(user);
+      if (profile.id.isNotEmpty) {
+        byId[profile.id] = profile;
+      }
+    }
+
+    // 2. Gabungkan dengan semua akun dari Cloud Firestore (multi-HP)
+    final col = _usersCollectionOrNull();
+    if (col != null) {
+      try {
+        final snapshot = await col.limit(100).get();
+        for (final doc in snapshot.docs) {
+          final profile = _userProfileFromFirestoreMap(doc.data());
+          if (profile.id.isNotEmpty) {
+            byId[profile.id] = profile;
+          }
+        }
+      } catch (_) {
+        // Tetap tampilkan hasil lokal jika offline
+      }
+    }
+
+    final results = byId.values.where((profile) {
+      if (q.isEmpty) return true;
+      return profile.displayName.toLowerCase().contains(q) ||
+          profile.username.toLowerCase().contains(q);
+    }).toList();
+
+    results.sort(
+      (a, b) => a.displayName.toLowerCase().compareTo(
+            b.displayName.toLowerCase(),
+          ),
+    );
+    return results;
+  }
+
   Future<AuthResult> login({
     required String username,
     required String password,
@@ -256,7 +423,27 @@ class AuthService {
     await Future<void>.delayed(const Duration(milliseconds: 900));
 
     final key = username.trim().toLowerCase();
-    final stored = _persistedUsers[key] ?? _users[key];
+    LocalUser? stored = _persistedUsers[key] ?? _users[key];
+
+    // Jika belum ada di lokal, cari di Firestore agar bisa login lintas HP
+    if (stored == null) {
+      final col = _usersCollectionOrNull();
+      if (col != null) {
+        try {
+          final snap = await col
+              .where('normalizedKey', isEqualTo: key)
+              .limit(1)
+              .get();
+          if (snap.docs.isNotEmpty) {
+            stored = LocalUser.fromMap(snap.docs.first.data());
+            _persistedUsers[key] = stored;
+          }
+        } catch (_) {
+          // Offline / Firebase tidak tersedia
+        }
+      }
+    }
+
     if (stored == null || stored.passwordHash != _hashPassword(password)) {
       return const AuthResult.fail('Username atau password salah');
     }
@@ -267,6 +454,7 @@ class AuthService {
     _customPhotoUrl = stored.photoUrl;
     _syncProfileNotifier();
     await _saveToDisk();
+    await _syncUserToFirestore(stored);
     return const AuthResult.ok();
   }
 
@@ -283,6 +471,22 @@ class AuthService {
       return const AuthResult.fail('Username sudah terdaftar');
     }
 
+    // Cek juga di Firestore agar username unik lintas HP
+    final col = _usersCollectionOrNull();
+    if (col != null) {
+      try {
+        final existing = await col
+            .where('normalizedKey', isEqualTo: key)
+            .limit(1)
+            .get();
+        if (existing.docs.isNotEmpty) {
+          return const AuthResult.fail('Username sudah terdaftar');
+        }
+      } catch (_) {
+        // Lanjut secara lokal jika offline
+      }
+    }
+
     final newUser = LocalUser(
       id: _generateUserId(),
       username: trimmedUsername,
@@ -297,6 +501,7 @@ class AuthService {
     _customPhotoUrl = null;
     _syncProfileNotifier();
     await _saveToDisk();
+    await _syncUserToFirestore(newUser);
     return const AuthResult.ok();
   }
 
@@ -307,7 +512,7 @@ class AuthService {
   }) async {
     _ensureInitialized();
     _customDisplayName = displayName.trim();
-    if (bio != null && bio.trim().isNotEmpty) {
+    if (bio != null) {
       _customBio = bio.trim();
     }
     if (photoUrl != null) {
@@ -325,6 +530,9 @@ class AuthService {
 
     _syncProfileNotifier();
     await _saveToDisk();
+    if (_currentUser != null) {
+      await _syncUserToFirestore(_currentUser!);
+    }
   }
 
   Future<void> logout() async {

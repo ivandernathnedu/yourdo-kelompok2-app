@@ -38,7 +38,7 @@ class PostCard extends StatelessWidget {
           PostMediaGrid(mediaUrls: post.mediaUrls),
         ],
         const SizedBox(height: 12),
-        PostStatistics(stats: post.stats),
+        PostStatistics(stats: post.stats, post: post),
         if (showDivider) ...[
           const SizedBox(height: 16),
           const Divider(height: 1, thickness: 1, color: AppColors.divider),
